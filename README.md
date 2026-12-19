@@ -45,11 +45,20 @@ async with wrapHttpxWithPayment(client, timeout=120) as http:
 
 ## Use it from an MCP client
 
+Install the package (or run it directly with `uvx`):
+
 ```bash
-pip install git+https://github.com/<owner>/aipebbles-x402-mcp   # or: uvx --from git+https://... aipebbles-x402-mcp
+pip install git+https://github.com/Zenxco/aipebbles-x402-mcp
+# or without installing:
+uvx --from git+https://github.com/Zenxco/aipebbles-x402-mcp aipebbles-x402-mcp
 ```
 
-Claude Desktop / Claude Code config:
+### Claude Desktop
+
+Add to your Claude Desktop config file:
+- **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
+- **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
+- **Linux:** `~/.config/Claude/claude_desktop_config.json`
 
 ```json
 {
@@ -57,7 +66,38 @@ Claude Desktop / Claude Code config:
     "aipebbles-x402": {
       "command": "aipebbles-x402-mcp",
       "env": {
-        "X402_PRIVATE_KEY": "0x... (a dedicated wallet with a few dollars of USDC on Base)",
+        "X402_PRIVATE_KEY": "0x...",
+        "X402_MAX_USD_PER_CALL": "0.05"
+      }
+    }
+  }
+}
+```
+
+### Claude Code
+
+Register the server with `claude mcp add`:
+
+```bash
+claude mcp add aipebbles-x402 \
+  -e X402_PRIVATE_KEY=0x... \
+  -e X402_MAX_USD_PER_CALL=0.05 \
+  -- aipebbles-x402-mcp
+```
+
+(If you prefer `uvx` without a global install, replace `-- aipebbles-x402-mcp` with `-- uvx --from git+https://github.com/Zenxco/aipebbles-x402-mcp aipebbles-x402-mcp`.)
+
+### Cursor
+
+Add to `.cursor/mcp.json` (project-level) or `~/.cursor/mcp.json` (global):
+
+```json
+{
+  "mcpServers": {
+    "aipebbles-x402": {
+      "command": "aipebbles-x402-mcp",
+      "env": {
+        "X402_PRIVATE_KEY": "0x...",
         "X402_MAX_USD_PER_CALL": "0.05"
       }
     }
@@ -69,9 +109,9 @@ Tools: `web_to_markdown(url, mode)`, `transcribe_audio(source, language, task, w
 `pdf_to_markdown(source, ocr)`, `ocr_image(source)`. `source` is a public URL **or a local file path**
 (uploaded). Without `X402_PRIVATE_KEY` the tools only report the price.
 
-**Wallet safety:** use a separate wallet holding only a small amount of USDC. The key stays in the MCP
-process on your machine; each payment is an EIP-3009 authorization for the exact price to the
-published address, and `X402_MAX_USD_PER_CALL` refuses anything more expensive.
+**Wallet safety:** use a dedicated low-balance wallet holding only a few dollars of USDC on Base.
+The key stays in the MCP process on your machine; each payment is an EIP-3009 authorization for the
+exact price to the published address, and `X402_MAX_USD_PER_CALL` refuses anything more expensive.
 
 ## Response examples
 

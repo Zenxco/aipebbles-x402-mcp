@@ -1,4 +1,12 @@
 .venv/
 __pycache__/
+*.pyc
 *.egg-info/
+dist/
+build/
 .env
+.env.*
+*.key
+*.pem
+*secret*
+cdp_api_key.json

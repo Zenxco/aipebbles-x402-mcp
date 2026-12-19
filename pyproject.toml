@@ -12,6 +12,8 @@ keywords = ["mcp", "x402", "ai-agents", "transcription", "ocr", "pdf", "web-scra
 aipebbles-x402-mcp = "aipebbles_x402_mcp.server:main"
 
 [project.urls]
+Homepage = "https://github.com/Zenxco/aipebbles-x402-mcp"
+Repository = "https://github.com/Zenxco/aipebbles-x402-mcp"
 Scraper = "https://scrape.aipebbles.com"
 Media = "https://media.aipebbles.com"
 
