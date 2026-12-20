@@ -1,4 +1,4 @@
-"""MCP server: pay-per-call web scraping, transcription, PDF extraction and OCR over x402.
+"""MCP server: pay-per-call web scraping, browser rendering, audio, PDF and image tools over x402.
 
 Runs on YOUR machine (stdio). Calls the paid HTTP APIs at scrape.aipebbles.com and
 media.aipebbles.com and pays each call in USDC on Base with x402, signed by the wallet
@@ -21,7 +21,8 @@ import os
 from pathlib import Path
 
 import httpx
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
+from mcp.types import BlobResourceContents, EmbeddedResource, TextContent
 
 SCRAPE = os.environ.get("X402_SCRAPE_URL", "https://scrape.aipebbles.com").rstrip("/")
 MEDIA = os.environ.get("X402_MEDIA_URL", "https://media.aipebbles.com").rstrip("/")
@@ -31,9 +32,15 @@ TIMEOUT = httpx.Timeout(120, connect=15)
 
 mcp = MCPServer(
     name="aipebbles-x402",
-    instructions=("Paid tools (USDC on Base via x402, charged only on success): web_to_markdown $0.005/page, "
-                  "transcribe_audio $0.02/file (<=15 min), pdf_to_markdown $0.01/PDF (<=50 pages, scans OCR'd), "
-                  "ocr_image $0.003/image. Inputs are public URLs or local file paths (max 25 MB)."),
+    instructions=(
+        "Paid tools (USDC on Base via x402, charged only on success): "
+        "web_to_markdown $0.005/page, screenshot_page $0.005/PNG, render_pdf $0.01/PDF, "
+        "page_metadata $0.002/page, transcribe_audio $0.02/file (<=15 min), "
+        "pdf_to_markdown $0.01/PDF (<=50 pages, scans OCR'd), pdf_tables $0.01/PDF (<=50 pages), "
+        "ocr_image $0.003/image, convert_image $0.002/image (png/jpeg/webp), read_qr $0.002/image. "
+        "Media inputs accept public URLs or local file paths (max 25 MB). Binary tools return native "
+        "MCP image/PDF content or save to optional output_path."
+    ),
     website_url="https://media.aipebbles.com",
 )
 
@@ -71,7 +78,7 @@ def price_of(resp: httpx.Response) -> str:
         return "unknown price"
 
 
-async def call(method: str, url: str, **kw) -> dict | str:
+async def _request(method: str, url: str, **kw) -> httpx.Response | dict:
     client = paying_client()
     if client is None:
         async with httpx.AsyncClient(timeout=TIMEOUT) as c:
@@ -86,12 +93,41 @@ async def call(method: str, url: str, **kw) -> dict | str:
             return {"error": f"payment failed: {type(e).__name__}: {e}"}
     if r.status_code == 402:
         return {"error": f"payment not accepted (cap ${MAX_USD} per call?)", "price": price_of(r)}
-    ctype = r.headers.get("content-type", "")
-    body = r.json() if "json" in ctype else r.text
     if r.status_code != 200:
+        ctype = r.headers.get("content-type", "")
+        try:
+            body = r.json() if "json" in ctype else r.text
+        except Exception:
+            body = r.text
         return {"error": body.get("error") if isinstance(body, dict) else str(body)[:500],
                 "status": r.status_code, "charged": False}
-    return body
+    return r
+
+
+async def call(method: str, url: str, **kw) -> dict | str:
+    r = await _request(method, url, **kw)
+    if isinstance(r, dict):
+        return r
+    ctype = r.headers.get("content-type", "")
+    return r.json() if "json" in ctype else r.text
+
+
+async def call_binary(method: str, url: str, **kw) -> tuple[bytes, str] | dict:
+    r = await _request(method, url, **kw)
+    if isinstance(r, dict):
+        return r
+    ctype = r.headers.get("content-type", "application/octet-stream").split(";")[0].strip().lower()
+    return r.content, ctype
+
+
+def _save_binary(output_path: str, raw: bytes, ctype: str) -> dict:
+    p = Path(output_path).expanduser()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(raw)
+    except OSError as e:
+        return {"error": f"could not save file to {p}: {e}"}
+    return {"saved_to": str(p), "content_type": ctype, "bytes": len(raw)}
 
 
 def file_args(source: str, opts: dict) -> dict:
@@ -108,7 +144,59 @@ def file_args(source: str, opts: dict) -> dict:
 @mcp.tool(description="Fetch a public web page in a real browser (JS rendered) and return clean Markdown. "
                       "mode='article' = main text, 'full' = whole page. Costs $0.005 per page.")
 async def web_to_markdown(url: str, mode: str = "article") -> dict | str:
+    if mode not in ("article", "full"):
+        return {"error": "mode must be 'article' or 'full'"}
     return await call("POST", f"{SCRAPE}/scrape", json={"url": url, "mode": mode})
+
+
+@mcp.tool(description="Capture a PNG screenshot of a public web page in a real browser (JS rendered). "
+                      "width 320-3840 (default 1280), height 240-2160 (default 720), full_page=True for full scroll. "
+                      "Optionally save to output_path instead of returning inline image. Costs $0.005 per screenshot.")
+async def screenshot_page(url: str, full_page: bool = False, width: int = 1280, height: int = 720,
+                          output_path: str = "") -> Image | dict:
+    if not (320 <= width <= 3840):
+        return {"error": "width must be between 320 and 3840"}
+    if not (240 <= height <= 2160):
+        return {"error": "height must be between 240 and 2160"}
+    res = await call_binary(
+        "POST", f"{SCRAPE}/screenshot",
+        json={"url": url, "full_page": full_page, "width": width, "height": height},
+    )
+    if isinstance(res, dict):
+        return res
+    raw, ctype = res
+    if output_path:
+        return _save_binary(output_path, raw, ctype)
+    return Image(data=raw, format="png")
+
+
+@mcp.tool(description="Render a public web page to a printable A4 PDF in a real browser (JS rendered). "
+                      "Returns an embedded application/pdf resource, or saves to output_path if given. "
+                      "Costs $0.01 per PDF.")
+async def render_pdf(url: str, output_path: str = "") -> list[TextContent | EmbeddedResource] | dict:
+    res = await call_binary("POST", f"{SCRAPE}/render-pdf", json={"url": url})
+    if isinstance(res, dict):
+        return res
+    raw, ctype = res
+    if output_path:
+        return _save_binary(output_path, raw, ctype)
+    return [
+        TextContent(type="text", text=f"Rendered PDF ({len(raw)} bytes) for {url}"),
+        EmbeddedResource(
+            type="resource",
+            resource=BlobResourceContents(
+                uri="file:///rendered.pdf",
+                mime_type=ctype or "application/pdf",
+                blob=base64.b64encode(raw).decode("ascii"),
+            ),
+        ),
+    ]
+
+
+@mcp.tool(description="Extract structured metadata (title, description, canonical, Open Graph, Twitter Card, "
+                      "favicon, HTTP status) from a public web page. Costs $0.002 per page.")
+async def page_metadata(url: str) -> dict | str:
+    return await call("POST", f"{SCRAPE}/metadata", json={"url": url})
 
 
 @mcp.tool(description="Transcribe speech in an audio/video file (public URL or local path, <=15 min, <=25 MB) "
@@ -133,6 +221,19 @@ async def pdf_to_markdown(source: str, ocr: str = "auto") -> dict | str:
     return await call("POST", f"{MEDIA}/pdf", **kw)
 
 
+@mcp.tool(description="Extract structured tables (headers, rows, page numbers, bounding boxes) from a PDF "
+                      "(public URL or local path, <=50 pages, <=25 MB) as JSON. "
+                      "strategy='lines'|'lines_strict'|'text'. Costs $0.01 per PDF.")
+async def pdf_tables(source: str, strategy: str = "lines") -> dict | str:
+    if strategy not in ("lines", "lines_strict", "text"):
+        return {"error": "strategy must be 'lines', 'lines_strict', or 'text'"}
+    try:
+        kw = file_args(source, {"strategy": strategy})
+    except ValueError as e:
+        return {"error": str(e)}
+    return await call("POST", f"{MEDIA}/pdf-tables", **kw)
+
+
 @mcp.tool(description="Read the text in an image (public URL or local path): screenshots, receipts, photos of "
                       "documents. Returns text plus lines with boxes and confidence. Costs $0.003 per image.")
 async def ocr_image(source: str) -> dict | str:
@@ -141,6 +242,42 @@ async def ocr_image(source: str) -> dict | str:
     except ValueError as e:
         return {"error": str(e)}
     return await call("POST", f"{MEDIA}/ocr", **kw)
+
+
+@mcp.tool(description="Convert an image (public URL or local path, <=40 MP, <=25 MB) to png, jpeg, or webp "
+                      "with optional quality (1-100 for jpeg/webp). Returns inline image or saves to output_path. "
+                      "Costs $0.002 per image.")
+async def convert_image(source: str, format: str = "png", quality: int = 85,
+                        output_path: str = "") -> Image | dict:
+    fmt = format.strip().lower()
+    if fmt == "jpg":
+        fmt = "jpeg"
+    if fmt not in ("png", "jpeg", "webp"):
+        return {"error": "format must be 'png', 'jpeg', or 'webp'"}
+    if not (1 <= quality <= 100):
+        return {"error": "quality must be between 1 and 100"}
+    try:
+        kw = file_args(source, {"format": fmt, "quality": quality})
+    except ValueError as e:
+        return {"error": str(e)}
+    res = await call_binary("POST", f"{MEDIA}/image-convert", **kw)
+    if isinstance(res, dict):
+        return res
+    raw, ctype = res
+    if output_path:
+        return _save_binary(output_path, raw, ctype)
+    subtype = ctype.split("/", 1)[1] if "/" in ctype else fmt
+    return Image(data=raw, format=subtype)
+
+
+@mcp.tool(description="Decode one or more QR codes from an image (public URL or local path, <=40 MP, <=25 MB). "
+                      "Returns JSON with count, decoded strings and corner bounding boxes. Costs $0.002 per image.")
+async def read_qr(source: str) -> dict | str:
+    try:
+        kw = file_args(source, {})
+    except ValueError as e:
+        return {"error": str(e)}
+    return await call("POST", f"{MEDIA}/qr-read", **kw)
 
 
 def main() -> None:

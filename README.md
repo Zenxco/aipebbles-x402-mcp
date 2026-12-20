@@ -1,22 +1,29 @@
-# aipebbles x402 tools: web, speech, PDF and OCR for AI agents, pay per call
+# aipebbles x402 tools: web, browser, speech, PDF and image tools for AI agents, pay per call
 
-Four paid tools any AI agent can use **without an account or API key**. Each call is paid
+Ten paid tools any AI agent can use **without an account or API key**. Each call is paid
 in USDC on Base with [x402](https://x402.org) (HTTP 402 "Payment Required"), and **only
 successful calls are charged**. Use them as plain HTTP endpoints or through the MCP server in
 this repo (Claude Desktop, Claude Code, Cursor and other MCP clients).
 
-| Tool | Endpoint | Price | Limits |
-|---|---|---|---|
-| Web page → clean Markdown (real browser, JS rendered) | `POST https://scrape.aipebbles.com/scrape` | $0.005 / page | public pages, robots.txt respected |
-| Speech → text + timestamps + SRT (Whisper large-v3-turbo, GPU, 99 languages) | `POST https://media.aipebbles.com/transcribe` | $0.02 / file | 15 min, 25 MB |
-| PDF → Markdown + per-page text (scanned pages OCR'd) | `POST https://media.aipebbles.com/pdf` | $0.01 / PDF | 50 pages, 25 MB |
-| Image → text lines with boxes (OCR) | `POST https://media.aipebbles.com/ocr` | $0.003 / image | 40 MP, 25 MB |
+| MCP Tool | Endpoint | Price | Output | Limits |
+|---|---|---|---|---|
+| `web_to_markdown` | `POST https://scrape.aipebbles.com/scrape` | $0.005 / page | JSON (`markdown`) | public pages, robots.txt respected |
+| `screenshot_page` | `POST https://scrape.aipebbles.com/screenshot` | $0.005 / PNG | Binary `image/png` | 320–3840 × 240–2160, public pages |
+| `render_pdf` | `POST https://scrape.aipebbles.com/render-pdf` | $0.01 / PDF | Binary `application/pdf` | A4 printable PDF, public pages |
+| `page_metadata` | `POST https://scrape.aipebbles.com/metadata` | $0.002 / page | JSON (title, OG, Twitter, favicon) | public pages, robots.txt respected |
+| `transcribe_audio` | `POST https://media.aipebbles.com/transcribe` | $0.02 / file | JSON (`text`, `segments`, `srt`) | 15 min, 25 MB (Whisper large-v3-turbo GPU) |
+| `pdf_to_markdown` | `POST https://media.aipebbles.com/pdf` | $0.01 / PDF | JSON (`markdown`, `page_texts`) | 50 pages, 25 MB (scans OCR'd) |
+| `pdf_tables` | `POST https://media.aipebbles.com/pdf-tables` | $0.01 / PDF | JSON (`tables[]` rows/headers/boxes) | 50 pages, 25 MB |
+| `ocr_image` | `POST https://media.aipebbles.com/ocr` | $0.003 / image | JSON (`text`, `lines[]` + boxes) | 40 MP, 25 MB |
+| `convert_image` | `POST https://media.aipebbles.com/image-convert` | $0.002 / image | Binary `image/png`, `jpeg`, or `webp` | 40 MP, 25 MB, quality 1–100 |
+| `read_qr` | `POST https://media.aipebbles.com/qr-read` | $0.002 / image | JSON (`count`, `codes[]` + boxes) | 40 MP, 25 MB |
 
-Machine-readable: [`/openapi.json`](https://media.aipebbles.com/openapi.json),
-[`/.well-known/x402`](https://media.aipebbles.com/.well-known/x402),
-[`/llms.txt`](https://media.aipebbles.com/llms.txt) on both hosts.
+Machine-readable discovery on both hosts:
+- Scrape/browser: [`/openapi.json`](https://scrape.aipebbles.com/openapi.json), [`/.well-known/x402`](https://scrape.aipebbles.com/.well-known/x402), [`/llms.txt`](https://scrape.aipebbles.com/llms.txt)
+- Media/document: [`/openapi.json`](https://media.aipebbles.com/openapi.json), [`/.well-known/x402`](https://media.aipebbles.com/.well-known/x402), [`/llms.txt`](https://media.aipebbles.com/llms.txt)
+
 An unpaid request returns `402` with the exact price in the `PAYMENT-REQUIRED` header and a JSON
-body holding the input schema, an example request and an example output.
+body holding the input schema, an example request, and (for JSON routes) an example output.
 
 ## Use it over plain HTTP
 
@@ -105,9 +112,25 @@ Add to `.cursor/mcp.json` (project-level) or `~/.cursor/mcp.json` (global):
 }
 ```
 
-Tools: `web_to_markdown(url, mode)`, `transcribe_audio(source, language, task, word_timestamps)`,
-`pdf_to_markdown(source, ocr)`, `ocr_image(source)`. `source` is a public URL **or a local file path**
-(uploaded). Without `X402_PRIVATE_KEY` the tools only report the price.
+### Tools
+
+- **Web & browser (`scrape.aipebbles.com`)**:
+  - `web_to_markdown(url, mode="article")`
+  - `screenshot_page(url, full_page=False, width=1280, height=720, output_path="")`
+  - `render_pdf(url, output_path="")`
+  - `page_metadata(url)`
+- **Media & document (`media.aipebbles.com`)**:
+  - `transcribe_audio(source, language="", task="transcribe", word_timestamps=False)`
+  - `pdf_to_markdown(source, ocr="auto")`
+  - `pdf_tables(source, strategy="lines")`
+  - `ocr_image(source)`
+  - `convert_image(source, format="png", quality=85, output_path="")`
+  - `read_qr(source)`
+
+`source` is a public URL **or a local file path** (uploaded as multipart). Binary tools
+(`screenshot_page`, `convert_image`, `render_pdf`) return native MCP image / embedded PDF
+content by default, or save directly to disk when `output_path` is provided. Without
+`X402_PRIVATE_KEY` the tools only report the price.
 
 **Wallet safety:** use a dedicated low-balance wallet holding only a few dollars of USDC on Base.
 The key stays in the MCP process on your machine; each payment is an EIP-3009 authorization for the
@@ -115,13 +138,25 @@ exact price to the published address, and `X402_MAX_USD_PER_CALL` refuses anythi
 
 ## Response examples
 
+`/scrape` → `{"url": "...", "final_url": "...", "title": "...", "markdown": "...", "chars": 213}`
+
+`/screenshot` → binary `image/png` (returned as MCP `ImageContent` or saved to `output_path`)
+
+`/render-pdf` → binary `application/pdf` (returned as MCP `EmbeddedResource` or saved to `output_path`)
+
+`/metadata` → `{"url": "...", "final_url": "...", "status": 200, "title": "...", "description": "...", "canonical": "...", "og": {...}, "twitter": {...}, "favicon": "..."}`
+
 `/transcribe` → `{"language": "en", "duration": 6.6, "text": "...", "segments": [{"start": 0.0, "end": 2.9, "text": "..."}], "srt": "1\n00:00:00,000 --> ..."}`
 
 `/pdf` → `{"pages": 3, "ocr_pages": [2], "markdown": "# Title\n...", "page_texts": [{"page": 1, "ocr": false, "text": "..."}]}`
 
+`/pdf-tables` → `{"pages": 1, "table_count": 1, "tables": [{"page": 1, "table_index": 0, "headers": ["Item", "Qty", "Price"], "rows": [["Item", "Qty", "Price"], ["Widget", "2", "$10.00"]], "row_count": 2, "col_count": 3, "bbox": [50.0, 50.0, 410.0, 140.0]}]}`
+
 `/ocr` → `{"text": "...", "lines": [{"text": "...", "confidence": 0.99, "box": [[x, y], ...]}], "width": 1240, "height": 1754}`
 
-`/scrape` → `{"url": "...", "final_url": "...", "title": "...", "markdown": "...", "chars": 213}`
+`/image-convert` → binary `image/png`, `image/jpeg`, or `image/webp` (returned as MCP `ImageContent` or saved to `output_path`)
+
+`/qr-read` → `{"count": 1, "codes": [{"data": "https://media.aipebbles.com", "box": [[40, 40], [220, 40], [220, 220], [40, 220]]}], "width": 260, "height": 260}`
 
 ## Privacy
 

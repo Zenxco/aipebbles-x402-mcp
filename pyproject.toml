@@ -1,12 +1,12 @@
 [project]
 name = "aipebbles-x402-mcp"
-version = "0.1.0"
-description = "MCP tools for AI agents: web to Markdown, speech-to-text, PDF to Markdown and OCR, paid per call in USDC via x402"
+version = "0.2.0"
+description = "MCP tools for AI agents: web scraping, screenshots, PDF rendering & tables, speech-to-text, OCR, image conversion, and QR decoding, paid per call in USDC via x402"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = ["mcp>=2.3,<3", "x402[evm,httpx]>=2.31,<3", "eth-account>=0.13", "httpx>=0.27"]
-keywords = ["mcp", "x402", "ai-agents", "transcription", "ocr", "pdf", "web-scraping", "markdown", "usdc", "base"]
+keywords = ["mcp", "x402", "ai-agents", "transcription", "ocr", "pdf", "web-scraping", "screenshot", "qr", "image-conversion", "markdown", "usdc", "base"]
 
 [project.scripts]
 aipebbles-x402-mcp = "aipebbles_x402_mcp.server:main"
